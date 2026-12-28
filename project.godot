@@ -42,8 +42,8 @@ textures/vram_compression/import_etc2_astc=true
 ; par objet (8 par défaut) et dans toute la vue (32 par défaut).
 limits/opengl/max_lights_per_object=24
 limits/opengl/max_renderable_lights=128
-; Netteté des sols vus de biais, bords lissés, ombres douces (voir aussi Sound.graphics_quality).
+; Netteté des sols vus de biais, ombres douces. Pas de lissage MSAA ici : il fait
+; planter le jeu sur Android (voir View3D.msaa_for).
 textures/default_filters/anisotropic_filtering_level=2
-anti_aliasing/quality/msaa_3d=2
 lights_and_shadows/directional_shadow/size.mobile=2048
 lights_and_shadows/directional_shadow/soft_shadow_filter_quality.mobile=2

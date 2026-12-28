@@ -259,7 +259,7 @@ règles**, **Réglages**, **Quitter** (absent de la version web).
 - **Son** : musique gothique adaptative (calme / assaut / victoire / défaite) et effets sonores, tout
   composé par calcul ; le Seigneur du médaillon parle.
 - **Réglages** (menu principal et pause) : Musique, Effets sonores, **Graphismes** (légers, moyens ou
-  élevés : ombres, finesse des bords ; sur téléphone et sur le web, le jeu allège aussi l'image tout seul
+  élevés : ombres, halos, et finesse des bords sauf sur téléphone ; sur téléphone et sur le web, le jeu allège aussi l'image tout seul
   sous 46 images par seconde), **Éclairage** (à couper sur un petit
   téléphone), **Vue 3D**, **Sang**.
 
@@ -473,3 +473,4 @@ Résumé des étapes (les détails des règles de chaque version sont dans *Code
 46. L'IA de tes créatures (2.8) : choix de la cible, appel à l'aide, défense du cœur, tireurs qui reculent,
     ouvriers qui fuient les héros ; test sans écran `tools/ai_test.gd`.
 47. Refonte graphique : terrain, lumières, personnages, portail et interface 20:9 ; réglage « Graphismes ».
+48. Correctif : fermeture du jeu après quelques minutes sur Android (fuite de mémoire de Godot avec le lissage MSAA).

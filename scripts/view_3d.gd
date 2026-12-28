@@ -1461,9 +1461,6 @@ func _build_environment() -> void:
 	_environment.glow_intensity = 0.7
 	_environment.glow_bloom = 0.04
 	_environment.glow_hdr_threshold = 0.95
-	_environment.adjustment_enabled = true
-	_environment.adjustment_contrast = 1.02
-	_environment.adjustment_saturation = 1.06
 	# Une brume froide qui noie le lointain.
 	_environment.fog_enabled = Sound.lighting_enabled
 	_environment.fog_light_color = Color(0.045, 0.04, 0.075)
@@ -1540,11 +1537,21 @@ func _apply_quality() -> void:
 	var step: Array = RELIEF[_relief]
 	var viewport := get_viewport()
 	viewport.scaling_3d_scale = minf(step[0], 0.7 if quality == Sound.Quality.LOW else 1.0)
-	viewport.msaa_3d = [Viewport.MSAA_DISABLED, Viewport.MSAA_2X, Viewport.MSAA_4X][quality]
+	viewport.msaa_3d = msaa_for(quality, OS.has_feature("mobile"))
 	_sun.shadow_enabled = quality == Sound.Quality.HIGH and step[1] and Sound.lighting_enabled
 	_environment.glow_enabled = quality != Sound.Quality.LOW
 	_embers.visible = quality != Sound.Quality.LOW
 	_embers.emitting = _embers.visible
+
+
+## Le lissage des bords (MSAA). JAMAIS dans la vue principale d'un téléphone : avec le halo
+## (glow), les ajustements d'image ou une échelle 3D différente de 1, Godot 4.7 perd de la
+## mémoire à CHAQUE image sur Android, et le jeu se ferme au bout de quelques minutes
+## (github.com/godotengine/godot/issues/126228 et 104846).
+static func msaa_for(quality: int, mobile: bool) -> Viewport.MSAA:
+	if mobile or quality == Sound.Quality.LOW:
+		return Viewport.MSAA_DISABLED
+	return Viewport.MSAA_4X if quality == Sound.Quality.HIGH else Viewport.MSAA_2X
 
 
 func _exit_tree() -> void:

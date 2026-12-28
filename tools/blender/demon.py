@@ -22,6 +22,7 @@ NECK = 0.72
 
 def build(export_path=None):
     scene = lp.new_scene("demon")
+    lp.sculpt(True)
     m = {
         "skin": lp.material("demon_skin", "c62828"),
         "torso": lp.material("demon_torso", "b71c1c"),
@@ -58,6 +59,7 @@ def build(export_path=None):
 
     # Les pivots deviennent un squelette, avec ses animations (rig.py, clips.py).
     clips.bake(rig.build(scene))
+    lp.paint(scene)
     if export_path:
         lp.export_glb(scene, export_path)
     return scene

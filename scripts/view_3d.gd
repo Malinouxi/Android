@@ -21,8 +21,6 @@ const WALL_HEIGHT := 1.3    ## Hauteur des murs (une case = 1 de large).
 const CHUNK := 8            ## La carte est découpée en blocs de 8 x 8 cases (voir _rebuild).
 const REBUILD_DELAY := 0.2  ## Au plus 5 reconstructions par seconde.
 const BASE_DISTANCE := 15.0 ## Distance de la caméra au zoom 1.
-## Assombrissement du dessus des murs (0 = comme les côtés, 1 = noir).
-const TOP_DARKEN := 0.2
 const DECORATION_OFFSET := 0.012 ## Les tableaux sont décollés du mur, pour ne pas clignoter.
 const BAR_WIDTH := 0.5      ## Largeur des barres de vie au-dessus des têtes.
 
@@ -45,15 +43,14 @@ var _flat_materials := {}   ## Couleur -> matériau sans ombrage (barres, cercle
 var _cell_props := {}       ## case -> {"sig": texte, "node": Node3D, "anims": [...]}
 var _units := {}            ## Unit -> données de son modèle (voir _make_unit)
 var _torch_lights := {}     ## case -> OmniLight3D
-var _dig_icons := {}
-const COBBLES := [preload("res://assets/tiles_hd/cobble_0.png"), preload("res://assets/tiles_hd/cobble_1.png")]
-## Les textures peintes de tools/blender/textures.py : gros moellons des murs de ton
-## territoire, dalles du dessus des murs et du sol des salles.
-const WALL_STONE := preload("res://assets/tiles_hd/wall_stone.png")
-const WALL_TOP := preload("res://assets/tiles_hd/wall_top.png")
-const FLOOR_STONE := preload("res://assets/tiles_hd/floor_stone.png")
+var _marks: MultiMeshInstance3D  ## Les cases « à creuser » (voir _update_marks).
+var _ore: Array[MultiMeshInstance3D] = [] ## Pépites et cristaux posés sur les filons.
+var _ore_key := 0
+var _terrain: TerrainMesh
+var _sun: DirectionalLight3D
+var _embers: CPUParticles3D
+var _glow_materials := {}   ## Couleur -> matériau du halo d'une flamme.
 const TORCH_COLOR := Color(1.0, 0.58, 0.26)
-const GEM_TINT := Color(0.55, 0.75, 1.0)
 ## Le feu des braseros : rouge comme ton cœur, violet pour le maître rival.
 const HEART_FIRE := Color(1.0, 0.22, 0.12)
 const RIVAL_FIRE := Color(0.7, 0.3, 1.0)
@@ -61,8 +58,7 @@ const LAVA_GLOW := Color(1.0, 0.38, 0.08)  ## La lueur de la lave.
 const RUIN_GLOW := Color(0.55, 0.4, 1.0)   ## La lueur du grimoire d'une ruine.
 var _brazier_lights := {} ## case -> OmniLight3D
 ## Les salles dont l'objet occupe plusieurs cases (un seul modèle par objet).
-const MULTI_CELL_ROOMS := Rooms.MULTI_CELL        ## case marquée « à creuser » -> Sprite3D (une pioche)
-const PICKAXE_ICON := preload("res://assets/icons/pickaxe.png")
+const MULTI_CELL_ROOMS := Rooms.MULTI_CELL
 var _effect_discs: Array[MeshInstance3D] = []
 var _heart: MeshInstance3D
 var _heart_light: OmniLight3D
@@ -86,7 +82,9 @@ func setup(dungeon_map: DungeonMap, roots: Array[Node]) -> void:
 	_flash_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	_flash_material.albedo_color = Color(1, 1, 1, 0.6)
 	_flash_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_terrain = TerrainMesh.new(map)
 	_build_environment()
+	_build_marks()
 	_build_heart_and_portal()
 	fx3d = Fx3D.new()
 	fx3d.setup(map)
@@ -97,6 +95,8 @@ func setup(dungeon_map: DungeonMap, roots: Array[Node]) -> void:
 	camera.make_current()
 	center_on(map.cell_to_world(map.heart_cell))
 	_update_camera(0.0)
+	_apply_quality()
+	Sound.graphics_changed.connect(_apply_quality)
 	_rebuild()
 
 
@@ -229,6 +229,8 @@ func _update_camera(delta: float) -> void:
 	var offset := Vector3(sin(_yaw) * cos(_pitch), sin(_pitch), cos(_yaw) * cos(_pitch)) * _distance()
 	camera.position = _target + offset
 	camera.look_at(_target, Vector3.UP)
+	_embers.position = _target
+	_sun.directional_shadow_max_distance = _distance() * 1.9
 	if _shake_time > 0.0:
 		_shake_time -= delta
 		camera.position += Vector3(randf_range(-1, 1), randf_range(-1, 1), randf_range(-1, 1)) * _shake_strength
@@ -246,6 +248,7 @@ func _process(delta: float) -> void:
 	if _dirty and _rebuild_timer <= 0.0:
 		_rebuild()
 	_update_camera(delta)
+	_watch_frame_rate()
 	_update_units()
 	_update_props()
 	_update_effects()
@@ -253,13 +256,13 @@ func _process(delta: float) -> void:
 	var attacked := Time.get_ticks_msec() - map.last_heart_hit_msec < 3000
 	_heart.rotation.y += delta * (2.5 if attacked else 0.8)
 	_heart.scale = Vector3.ONE * (1.0 + 0.08 * maxf(0.0, sin(_time * (14.0 if attacked else 6.0))))
-	_heart_light.light_energy = 1.9 + 0.5 * sin(_time * 3.0)
+	_heart_light.light_energy = 1.25 + 0.4 * sin(_time * 3.0)
 	if _rival_heart != null:
 		_rival_heart.visible = map.rival_heart_hp > 0.0
 		_rival_heart.rotation.y -= delta * 0.8
 	for cell: Vector2i in _torch_lights:
 		var t := _time + cell.x * 1.7 + cell.y * 2.3
-		_torch_lights[cell].light_energy = 1.05 + 0.22 * sin(t * 9.0) + 0.09 * sin(t * 23.0)
+		_torch_lights[cell].light_energy = 1.35 + 0.22 * sin(t * 9.0) + 0.09 * sin(t * 23.0)
 
 
 ## Un matériau sans ombrage (qui ne dépend pas de la lumière), toujours visible.
@@ -298,18 +301,10 @@ func _make_unit(unit: Unit) -> Dictionary:
 	holder.add_child(model)
 	# Une ombre ronde au sol (bleutée sous les héros, comme en 2D).
 	var shadow := MeshInstance3D.new()
-	var disc := CylinderMesh.new()
-	disc.top_radius = 0.28 * float(info[1])
-	disc.bottom_radius = disc.top_radius
-	disc.height = 0.01
-	disc.radial_segments = 16
-	shadow.mesh = disc
-	var shadow_color := Color(0.2, 0.45, 1.0, 0.45) if unit.team == Unit.Team.HEROES else Color(0, 0, 0, 0.45)
-	var shadow_material := StandardMaterial3D.new()
-	shadow_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	shadow_material.albedo_color = shadow_color
-	shadow_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	shadow.material_override = shadow_material
+	shadow.mesh = _shadow_mesh()
+	shadow.scale = Vector3.ONE * float(info[1])
+	shadow.material_override = _shadow_material(unit.team == Unit.Team.HEROES)
+	shadow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	shadow.position.y = 0.012
 	holder.add_child(shadow)
 	# L'anneau bleu d'une unité accélérée (sort Hâte, cri de guerre).
@@ -368,6 +363,45 @@ func _make_unit(unit: Unit) -> Dictionary:
 			"parts": parts, "flash": false, "last": unit.position, "phase": randf() * TAU, "title": title,
 			"held": held, "shown": "", "head": body.get_node_or_null("head"),
 			"has_gold": "carried_gold" in unit, "has_loot": "loot" in unit}
+
+
+static var _soft_disc: GradientTexture2D
+static var _shadow_quad: PlaneMesh
+static var _shadow_materials := {}
+
+
+## Une tache ronde aux bords fondus : ombres, halos des flammes, braises.
+static func soft_disc() -> GradientTexture2D:
+	if _soft_disc == null:
+		_soft_disc = GradientTexture2D.new()
+		_soft_disc.fill = GradientTexture2D.FILL_RADIAL
+		_soft_disc.fill_from = Vector2(0.5, 0.5)
+		_soft_disc.fill_to = Vector2(1.0, 0.5)
+		var gradient := Gradient.new()
+		gradient.offsets = PackedFloat32Array([0.0, 0.35, 0.7, 1.0])
+		gradient.colors = PackedColorArray([Color.WHITE, Color(1, 1, 1, 0.55), Color(1, 1, 1, 0.14), Color(1, 1, 1, 0)])
+		_soft_disc.gradient = gradient
+	return _soft_disc
+
+
+static func _shadow_mesh() -> PlaneMesh:
+	if _shadow_quad == null:
+		_shadow_quad = PlaneMesh.new()
+		_shadow_quad.size = Vector2(1.05, 1.05)
+	return _shadow_quad
+
+
+## L'ombre au sol : noire, ou bleue sous les héros (on repère l'ennemi d'un coup d'œil).
+static func _shadow_material(hero: bool) -> StandardMaterial3D:
+	if not _shadow_materials.has(hero):
+		var material := StandardMaterial3D.new()
+		material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		material.albedo_texture = soft_disc()
+		material.albedo_color = Color(0.12, 0.42, 1.0, 0.95) if hero else Color(0, 0, 0, 0.85)
+		material.render_priority = 1
+		_shadow_materials[hero] = material
+	return _shadow_materials[hero]
 
 
 ## Les objets qu'une créature tient pendant certaines activités (voir _animate) :
@@ -811,11 +845,7 @@ func _animate_pose(rig: Dictionary, data: Dictionary, pose: String, attack: floa
 
 ## (Appelée des milliers de fois par reconstruction : on lit map.tiles directement.)
 func _is_wall(cell: Vector2i) -> bool:
-	if cell.x < 0 or cell.y < 0 or cell.x >= DungeonMap.WIDTH or cell.y >= DungeonMap.HEIGHT:
-		return true
-	var tile := map.tiles[cell.y * DungeonMap.WIDTH + cell.x]
-	return tile == DungeonMap.Tile.EARTH or tile == DungeonMap.Tile.GOLD or tile == DungeonMap.Tile.ROCK \
-			or tile == DungeonMap.Tile.GEM
+	return _terrain.is_wall(cell)
 
 
 ## Reconstruit le sol, les murs et les objets. La carte est découpée en morceaux
@@ -848,21 +878,22 @@ func _rebuild() -> void:
 
 
 func _build_chunk_mesh(cx: int, cy: int) -> ArrayMesh:
+	var x1 := mini(cx + CHUNK, DungeonMap.WIDTH)
+	var y1 := mini(cy + CHUNK, DungeonMap.HEIGHT)
+	var mesh := _terrain.build(cx, cy, x1, y1)
+	# Par-dessus : tapis, tableaux, runes, chantiers.
 	var tools := {}
-	for y in range(cy, mini(cy + CHUNK, DungeonMap.HEIGHT)):
-		for x in range(cx, mini(cx + CHUNK, DungeonMap.WIDTH)):
-			_add_cell(tools, Vector2i(x, y))
-	var mesh := ArrayMesh.new()
+	for y in range(cy, y1):
+		for x in range(cx, x1):
+			_add_decals(tools, Vector2i(x, y))
 	for key: String in tools:
 		var st: SurfaceTool = tools[key][0]
-		var before := mesh.get_surface_count()
 		st.commit(mesh)
-		if mesh.get_surface_count() > before: # Rien de dessiné : pas de surface.
-			mesh.surface_set_material(mesh.get_surface_count() - 1, tools[key][1])
+		mesh.surface_set_material(mesh.get_surface_count() - 1, tools[key][1])
 	return mesh
 
 
-## Ce que _add_cell lit d'une case, résumé en un nombre (une case par élément,
+## Ce que le terrain (terrain_mesh.gd) et _add_decals lisent d'une case, résumé en un nombre (une case par élément,
 ## dans l'ordre de map.tiles) : la tuile, les coups de pioche, la salle, le territoire,
 ## le chantier de salle, la Rune, la décoration. On parcourt les dictionnaires de la
 ## carte plutôt que toutes les cases : c'est bien plus rapide.
@@ -917,26 +948,6 @@ func _chunk_key(codes: PackedInt64Array, cx: int, cy: int) -> int:
 	return hash(values)
 
 
-## Le matériau de la lave : il brille tout seul (émission), même dans le noir.
-func _lava_tool(tools: Dictionary) -> SurfaceTool:
-	if not tools.has("lava"):
-		if not _materials.has("lava"):
-			var material := StandardMaterial3D.new()
-			material.albedo_texture = Art.FLOOR[0]
-			material.albedo_color = Color(1.0, 0.45, 0.12)
-			material.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
-			material.emission_enabled = true
-			material.emission = Color(1.0, 0.32, 0.05)
-			material.emission_energy_multiplier = 1.6
-			material.emission_texture = Art.FLOOR[0]
-			material.cull_mode = BaseMaterial3D.CULL_DISABLED
-			_materials["lava"] = material
-		var st := SurfaceTool.new()
-		st.begin(Mesh.PRIMITIVE_TRIANGLES)
-		tools["lava"] = [st, _materials["lava"]]
-	return tools["lava"][0]
-
-
 ## Le SurfaceTool d'un matériau (une image, une teinte, transparente ou non).
 func _tool(tools: Dictionary, texture: Texture2D, tint := Color.WHITE, transparent := false) -> SurfaceTool:
 	var key := "%d|%s|%s" % [texture.get_instance_id(), tint.to_html(), transparent]
@@ -958,11 +969,6 @@ func _material(key: String, texture: Texture2D, tint: Color, transparent: bool) 
 		else:
 			material.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
 		material.roughness = 1.0
-		# Les pavés du sol luisent un peu : les torches et les sorts s'y reflètent
-		# (un simple reflet spéculaire, gratuit sur téléphone ; coupé sans éclairage).
-		if Sound.lighting_enabled and (texture in COBBLES or texture == FLOOR_STONE):
-			material.roughness = 0.5
-			material.metallic_specular = 0.65
 		material.cull_mode = BaseMaterial3D.CULL_DISABLED
 		if transparent:
 			material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
@@ -1013,106 +1019,26 @@ func _side(st: SurfaceTool, cell: Vector2i, direction: Vector2i, u0 := 0.0, u1 :
 	_quad(st, a, b, c, d, normal)
 
 
-func _add_cell(tools: Dictionary, cell: Vector2i) -> void:
-	if not _is_wall(cell):
-		_add_floor(tools, cell)
+## Ce qui est posé à plat sur le sol ou accroché aux murs d'une case.
+func _add_decals(tools: Dictionary, cell: Vector2i) -> void:
+	if _is_wall(cell):
 		return
-	var tile := map.get_tile(cell) if map.is_inside(cell) else DungeonMap.Tile.ROCK
-	var images: Array = Art.ROCK
-	if tile == DungeonMap.Tile.EARTH:
-		images = Art.EARTH
-	elif tile == DungeonMap.Tile.GOLD or tile == DungeonMap.Tile.GEM:
-		images = Art.GOLD
-	var texture: Texture2D = Art.pick(images, cell)
-	# Teinte : plus sombre si la case est entamée par les pioches.
-	# (Les cases à creuser sont signalées par une pioche, voir _update_dig_icons.)
-	var tint := Color.WHITE
-	if tile == DungeonMap.Tile.GEM:
-		tint = GEM_TINT # Une gemme : le filon devient bleu-violet, bien visible.
-	if map.damage.has(cell) and DungeonMap.DIG_HITS.has(tile):
-		tint = tint.darkened(0.5 * float(map.damage[cell]) / DungeonMap.DIG_HITS[tile])
-	var st := _tool(tools, texture, tint)
-	# Les murs de ton territoire sont en PIERRE TAILLÉE (ceux qui bordent un sol
-	# revendiqué ou une salle) ; le reste est de la roche brute. Les filons d'or
-	# gardent leur image, pour qu'on les repère.
-	var reinforced := tile != DungeonMap.Tile.GOLD and tile != DungeonMap.Tile.GEM and _borders_territory(cell)
-	var top_texture: Texture2D = WALL_TOP if reinforced else texture
-	# Le dessus des murs est un peu plus sombre que le sol : on voit mieux le relief.
-	_flat(_tool(tools, top_texture, tint.darkened(TOP_DARKEN)), cell, WALL_HEIGHT)
-	for direction in DungeonMap.DIRECTIONS:
-		var neighbour: Vector2i = cell + direction
-		if _is_wall(neighbour):
-			continue # Face cachée par le bloc voisin : inutile de la dessiner.
-		var face_tool := st
-		if reinforced and _is_territory(neighbour):
-			face_tool = _tool(tools, WALL_STONE, tint)
-			_rampart(_tool(tools, WALL_STONE, tint.darkened(0.15)), cell, direction)
-		_side(face_tool, cell, direction)
-		# Un tableau ou une tapisserie accroché sur cette face, vu depuis la case voisine ?
-		var deco: Dictionary = map.decorations.get(neighbour, {})
-		if deco.get("side") == -direction:
-			var kind: String = deco["kind"]
-			var low := 0.4 if kind == "painting" else 0.15
-			_side(_tool(tools, Art.DECORATIONS[kind], Color.WHITE, true), cell, direction, 0.2, 0.8,
-					low, WALL_HEIGHT - 0.12, DECORATION_OFFSET)
-
-
-## Les murs de ton territoire, comme des remparts : une plinthe en bas, une
-## corniche en haut et deux merlons (créneaux) sur le bord, côté « direction ».
-func _rampart(st: SurfaceTool, cell: Vector2i, direction: Vector2i) -> void:
-	var normal := Vector3(direction.x, 0, direction.y)
-	var right := Vector3.UP.cross(normal)
-	var center := Vector3(cell.x + 0.5, 0.0, cell.y + 0.5)
-	_box(st, center + normal * 0.52 + Vector3.UP * 0.07, right, normal, Vector3(1.0, 0.14, 0.08))
-	_box(st, center + normal * 0.5 + Vector3.UP * (WALL_HEIGHT - 0.05), right, normal, Vector3(1.0, 0.1, 0.14))
-	for u in [-0.25, 0.25]:
-		_box(st, center + normal * 0.38 + right * u + Vector3.UP * (WALL_HEIGHT + 0.12), right, normal,
-				Vector3(0.3, 0.24, 0.22))
-
-
-## Une boîte texturée (sans dessous) : « size » = largeur (le long de « right »),
-## hauteur, épaisseur (le long de « normal »). La texture garde son échelle.
-func _box(st: SurfaceTool, center: Vector3, right: Vector3, normal: Vector3, size: Vector3) -> void:
-	var r := right * size.x * 0.5
-	var u := Vector3.UP * size.y * 0.5
-	var n := normal * size.z * 0.5
-	var faces := [[n, r, size.x], [-n, -r, size.x], [r, -n, size.z], [-r, n, size.z]]
-	for face: Array in faces:
-		var out: Vector3 = face[0]
-		var side: Vector3 = face[1]
-		var width: float = face[2]
-		_quad(st, center + out - side + u, center + out + side + u, center + out + side - u, center + out - side - u,
-				out.normalized(), Vector2(width, size.y / WALL_HEIGHT))
-	_quad(st, center + u - r - n, center + u + r - n, center + u + r + n, center + u - r + n, Vector3.UP,
-			Vector2(size.x, size.z))
-
-
-func _add_floor(tools: Dictionary, cell: Vector2i) -> void:
-	var texture: Texture2D
-	var tint := Color.WHITE
-	if map.is_lava(cell):
-		# La lave (un secret des profondeurs) : lumineuse, même dans le noir.
-		_flat(_lava_tool(tools), cell, 0.0)
-		return
-	if map.rooms.has(cell):
-		# Les salles ont un sol de dalles, à peine teinté de leur couleur.
-		texture = FLOOR_STONE
-		tint = Color.WHITE.lerp(Rooms.INFO[map.get_room(cell)]["color"].lightened(0.55), 0.4)
-	elif map.rival_claimed.has(cell):
-		texture = Art.pick(Art.CLAIMED, cell)
-		tint = Color(0.6, 0.7, 1.0)
-	elif map.claimed.has(cell):
-		texture = COBBLES[(cell.x * 7 + cell.y * 13) % COBBLES.size()] # Les pavés de ton territoire.
-	else:
-		texture = Art.pick(Art.FLOOR, cell)
-	_flat(_tool(tools, texture, tint), cell, 0.0)
-	# Ce qui est posé à plat sur le sol, juste au-dessus pour ne pas clignoter.
+	# Juste au-dessus du sol, pour ne pas clignoter.
 	if map.construction.has(cell) and map.construction[cell]["kind"] == "room":
 		_flat(_tool(tools, Art.ROOM_FLOORS[map.construction[cell]["type"]], Color(1, 1, 1, 0.5), true), cell, 0.005)
-	if map.decorations.has(cell) and map.decorations[cell]["kind"] == "rug":
-		_flat(_tool(tools, Art.DECORATIONS["rug"], Color.WHITE, true), cell, 0.01, 0.1)
 	if map.defenses.has(cell) and map.defenses[cell]["type"] == Defenses.Type.RUNE:
 		_flat(_tool(tools, Art.RUNE, Color.WHITE, true), cell, 0.01)
+	if not map.decorations.has(cell):
+		return
+	var deco: Dictionary = map.decorations[cell]
+	var kind: String = deco["kind"]
+	if kind == "rug":
+		_flat(_tool(tools, Art.DECORATIONS["rug"], Color.WHITE, true), cell, 0.01, 0.1)
+	elif deco.get("side") is Vector2i and _is_wall(cell + deco["side"]):
+		# Un tableau ou une tapisserie, sur la face du mur tournée vers cette case.
+		var side: Vector2i = deco["side"]
+		_side(_tool(tools, Art.DECORATIONS[kind], Color.WHITE, true), cell + side, -side, 0.2, 0.8,
+				0.4 if kind == "painting" else 0.2, WALL_HEIGHT - 0.12, DECORATION_OFFSET)
 
 
 # ---------------------------------------------------------------------------
@@ -1198,29 +1124,120 @@ func _cell_signature(cell: Vector2i) -> String:
 	return ",".join(parts)
 
 
-## Une pioche flotte au-dessus de chaque case marquée « à creuser ».
-func _update_dig_icons() -> void:
-	for cell: Vector2i in _dig_icons.keys():
-		if not map.marked.has(cell):
-			_dig_icons[cell].queue_free()
-			_dig_icons.erase(cell)
+## Les cases marquées « à creuser » : un cadre de braise et une pioche, posés sur le
+## bloc. Un MultiMesh dessine toutes les marques d'un seul coup.
+func _build_marks() -> void:
+	var quad := PlaneMesh.new()
+	quad.size = Vector2(0.98, 0.98)
+	var material := ShaderMaterial.new()
+	material.shader = preload("res://assets/shaders/mark.gdshader")
+	material.set_shader_parameter("icon", preload("res://assets/icons_hd/pickaxe.png"))
+	material.render_priority = 5
+	_marks = _multimesh(quad, material)
+	# Les pépites d'or et les cristaux qui affleurent sur les filons.
+	var nugget := SphereMesh.new()
+	nugget.radius = 0.5
+	nugget.height = 0.8
+	nugget.radial_segments = 6
+	nugget.rings = 3
+	var gold := StandardMaterial3D.new()
+	gold.albedo_color = Color(1.0, 0.70, 0.18)
+	gold.metallic = 0.55
+	gold.roughness = 0.28
+	gold.emission_enabled = true
+	gold.emission = Color(0.9, 0.45, 0.05)
+	gold.emission_energy_multiplier = 0.22
+	_ore.append(_multimesh(_faceted(nugget), gold))
+	var shard := CylinderMesh.new()
+	shard.top_radius = 0.0
+	shard.bottom_radius = 0.5
+	shard.height = 2.6
+	shard.radial_segments = 5
+	shard.rings = 0
+	var crystal := StandardMaterial3D.new()
+	crystal.albedo_color = Color(0.42, 0.66, 1.0)
+	crystal.roughness = 0.12
+	crystal.metallic_specular = 0.9
+	crystal.emission_enabled = true
+	crystal.emission = Color(0.20, 0.42, 1.0)
+	crystal.emission_energy_multiplier = 0.9
+	_ore.append(_multimesh(_faceted(shard), crystal))
+
+
+## Le même maillage, à facettes nettes (une normale par triangle) : or et cristaux taillés.
+static func _faceted(mesh: PrimitiveMesh) -> ArrayMesh:
+	var source := SurfaceTool.new()
+	source.create_from_arrays(mesh.get_mesh_arrays())
+	source.deindex()
+	var arrays := source.commit_to_arrays()
+	var points: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for i in range(0, points.size(), 3):
+		var normal := (points[i + 2] - points[i]).cross(points[i + 1] - points[i])
+		if normal.length_squared() < 1e-10:
+			continue # Triangle écrasé, au pôle d'une sphère.
+		for k in 3:
+			st.set_normal(normal.normalized())
+			st.add_vertex(points[i + k])
+	return st.commit()
+
+
+func _multimesh(mesh: Mesh, material: Material) -> MultiMeshInstance3D:
+	var node := MultiMeshInstance3D.new()
+	node.multimesh = MultiMesh.new()
+	node.multimesh.transform_format = MultiMesh.TRANSFORM_3D
+	node.multimesh.mesh = mesh
+	node.material_override = material
+	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(node)
+	return node
+
+
+func _update_marks() -> void:
+	_marks.multimesh.instance_count = map.marked.size()
+	var index := 0
 	for cell: Vector2i in map.marked:
-		if _dig_icons.has(cell):
-			continue
-		var icon := Sprite3D.new()
-		icon.texture = PICKAXE_ICON
-		icon.pixel_size = 0.016
-		icon.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-		icon.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
-		icon.shaded = false # Toujours bien visible, même dans le noir.
-		icon.alpha_cut = SpriteBase3D.ALPHA_CUT_DISCARD
-		icon.position = Vector3(cell.x + 0.5, WALL_HEIGHT + 0.35, cell.y + 0.5)
-		add_child(icon)
-		_dig_icons[cell] = icon
+		_marks.multimesh.set_instance_transform(index,
+				Transform3D(Basis.IDENTITY, Vector3(cell.x + 0.5, WALL_HEIGHT + 0.06, cell.y + 0.5)))
+		index += 1
+
+
+## Pose les pépites et les cristaux : toujours au même endroit pour une même case
+## (le hasard est tiré de ses coordonnées), refaits seulement si un filon a changé.
+func _update_ore() -> void:
+	var spots: Array = [[], []]
+	var key := 17
+	for i in map.tiles.size():
+		var kind := 0 if map.tiles[i] == DungeonMap.Tile.GOLD else (1 if map.tiles[i] == DungeonMap.Tile.GEM else -1)
+		if kind >= 0:
+			key = hash([key, i, kind])
+			spots[kind].append(Vector2i(i % DungeonMap.WIDTH, i / DungeonMap.WIDTH))
+	if key == _ore_key:
+		return
+	_ore_key = key
+	var rng := RandomNumberGenerator.new()
+	for kind in 2:
+		var multimesh := _ore[kind].multimesh
+		var per_cell := 5 if kind == 0 else 7
+		multimesh.instance_count = spots[kind].size() * per_cell
+		var index := 0
+		for cell: Vector2i in spots[kind]:
+			rng.seed = hash(cell)
+			for n in per_cell:
+				var at := Vector3(cell.x + rng.randf_range(0.14, 0.86), WALL_HEIGHT, cell.y + rng.randf_range(0.14, 0.86))
+				var basis := Basis.from_euler(Vector3(rng.randf() * TAU, rng.randf() * TAU, 0.0))
+				var size := rng.randf_range(0.10, 0.23)
+				if kind == 1:
+					basis = Basis.from_euler(Vector3(rng.randf_range(-0.55, 0.55), rng.randf() * TAU, rng.randf_range(-0.55, 0.55)))
+					size = rng.randf_range(0.10, 0.22)
+				multimesh.set_instance_transform(index, Transform3D(basis.scaled(Vector3.ONE * size), at))
+				index += 1
 
 
 func _rebuild_props() -> void:
-	_update_dig_icons()
+	_update_marks()
+	_update_ore()
 	var wanted_torches := {}
 	var wanted_braziers := {} # case -> couleur du feu
 	for y in DungeonMap.HEIGHT:
@@ -1286,7 +1303,8 @@ func _rebuild_props() -> void:
 			_brazier_lights.erase(cell)
 	for cell: Vector2i in wanted_braziers:
 		if not _brazier_lights.has(cell):
-			_brazier_lights[cell] = _light(Vector3(cell.x + 0.5, 1.1, cell.y + 0.5), wanted_braziers[cell], 6.0, 1.6)
+			_brazier_lights[cell] = _light(Vector3(cell.x + 0.5, 1.1, cell.y + 0.5), wanted_braziers[cell], 6.0, 1.5)
+			_add_halo(_brazier_lights[cell], 1.8)
 	# Les lumières des torches : on garde celles qui existent déjà.
 	for cell: Vector2i in _torch_lights.keys():
 		if not wanted_torches.has(cell):
@@ -1296,7 +1314,8 @@ func _rebuild_props() -> void:
 		if not _torch_lights.has(cell):
 			var side: Vector2i = wanted_torches[cell]
 			var at := Vector3(cell.x + 0.5 + side.x * 0.3, 1.2, cell.y + 0.5 + side.y * 0.3)
-			_torch_lights[cell] = _light(at, TORCH_COLOR, 5.0, 1.1)
+			_torch_lights[cell] = _light(at, TORCH_COLOR, 5.5, 1.3)
+			_add_halo(_torch_lights[cell], 1.5)
 
 
 ## Le mur le plus proche d'une case (pour y accrocher une torche), ou ZERO.
@@ -1305,19 +1324,6 @@ func _wall_side(cell: Vector2i) -> Vector2i:
 		if _is_wall(cell + direction):
 			return direction
 	return Vector2i.ZERO
-
-
-## Une case de ton territoire (sol revendiqué ou salle).
-func _is_territory(cell: Vector2i) -> bool:
-	return map.claimed.has(cell) or map.rooms.has(cell)
-
-
-## Un mur qui borde ton territoire (il devient de la pierre taillée).
-func _borders_territory(cell: Vector2i) -> bool:
-	for direction in DungeonMap.DIRECTIONS:
-		if _is_territory(cell + direction):
-			return true
-	return false
 
 
 ## Chaque grande salle baigne dans sa lumière, comme sur l'image de référence : l'or
@@ -1330,16 +1336,17 @@ func _add_furniture_light(model: Node3D, room: int, size: Vector2i) -> void:
 			color = Color(1.0, 0.72, 0.25)
 			energy = 1.2
 		Rooms.Type.LIBRARY:
-			color = Color(0.4, 1.0, 0.3)
-			energy = 1.5
+			color = Color(0.62, 1.0, 0.52)
+			energy = 0.9
 		Rooms.Type.WORKSHOP:
 			color = Color(1.0, 0.45, 0.15)
-			energy = 1.6
+			energy = 1.2
 		Rooms.Type.TRAINING:
 			color = Color(1.0, 0.7, 0.45)
 			energy = 1.0
 		Rooms.Type.TEMPLE:
-			color = Color(0.45, 1.0, 0.3)
+			color = Color(0.72, 0.62, 1.0) # Violet sacré : on le distingue de la Bibliothèque.
+			energy = 1.0
 		Rooms.Type.TAVERN:
 			color = Color(1.0, 0.6, 0.25) # Le feu de la cheminée.
 			energy = 1.3
@@ -1373,10 +1380,6 @@ func _add_furniture_light(model: Node3D, room: int, size: Vector2i) -> void:
 
 ## Le décor animé : flammes qui vacillent, mannequins qui se balancent, lueurs.
 func _update_props() -> void:
-	# Les pioches se balancent doucement.
-	for cell: Vector2i in _dig_icons:
-		var icon: Sprite3D = _dig_icons[cell]
-		icon.position.y = WALL_HEIGHT + 0.35 + 0.06 * sin(_time * 3.0 + cell.x + cell.y)
 	for cell: Vector2i in _cell_props:
 		var anims: Array = _cell_props[cell]["anims"]
 		if anims.is_empty() or not _on_screen(Vector3(cell.x + 0.5, 0.8, cell.y + 0.5), 2.5):
@@ -1446,31 +1449,124 @@ func _update_effects() -> void:
 func _build_environment() -> void:
 	_environment = Environment.new()
 	_environment.background_mode = Environment.BG_COLOR
-	_environment.background_color = Color("0b0809")
+	_environment.background_color = Color("07060b")
 	_environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	# Une ambiance chaude : pénombre brun-rouge, et un halo autour des flammes (glow).
-	_environment.ambient_light_color = Color(0.55, 0.36, 0.3)
-	# Sans « éclairage » (réglages), tout est bien éclairé. Avec, une pénombre plus
-	# profonde, où chaque salle se détache dans sa propre lumière.
-	_environment.ambient_light_energy = 0.24 if Sound.lighting_enabled else 1.4
+	# Une pénombre BLEUTÉE : par contraste, les flammes et les salles paraissent chaudes.
+	# Sans « éclairage » (réglages), tout est bien éclairé.
+	_environment.ambient_light_color = Color(0.52, 0.50, 0.68) if Sound.lighting_enabled else Color(0.9, 0.85, 0.85)
+	_environment.ambient_light_energy = 0.36 if Sound.lighting_enabled else 1.2
 	_environment.tonemap_mode = Environment.TONE_MAPPER_FILMIC
-	_environment.tonemap_exposure = 1.15
-	_environment.glow_enabled = true
-	_environment.glow_intensity = 0.85
-	_environment.glow_bloom = 0.12
-	_environment.glow_hdr_threshold = 1.0
-	# Une brume sombre qui noie le lointain.
+	_environment.tonemap_exposure = 1.05
+	_environment.tonemap_white = 3.0
+	_environment.glow_intensity = 0.7
+	_environment.glow_bloom = 0.04
+	_environment.glow_hdr_threshold = 0.95
+	_environment.adjustment_enabled = true
+	_environment.adjustment_contrast = 1.02
+	_environment.adjustment_saturation = 1.06
+	# Une brume froide qui noie le lointain.
 	_environment.fog_enabled = Sound.lighting_enabled
-	_environment.fog_light_color = Color(0.06, 0.035, 0.03)
-	_environment.fog_density = 0.012
+	_environment.fog_light_color = Color(0.045, 0.04, 0.075)
+	_environment.fog_density = 0.007
 	var world := WorldEnvironment.new()
 	world.environment = _environment
 	add_child(world)
-	var sun := DirectionalLight3D.new()
-	sun.rotation_degrees = Vector3(-60, 35, 0)
-	sun.light_energy = 0.15
-	sun.light_color = Color(0.75, 0.6, 0.6)
-	add_child(sun)
+	# Une lueur de lune, qui tombe de biais : elle dessine le relief et porte les ombres.
+	_sun = DirectionalLight3D.new()
+	_sun.rotation_degrees = Vector3(-56, 100, 0)
+	_sun.light_energy = 0.38 if Sound.lighting_enabled else 0.8
+	_sun.light_color = Color(0.70, 0.76, 1.0)
+	_sun.light_specular = 0.35
+	_sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
+	_sun.shadow_bias = 0.06
+	_sun.shadow_opacity = 0.85
+	add_child(_sun)
+	# Des braises qui montent lentement dans l'air (elles suivent la caméra).
+	_embers = CPUParticles3D.new()
+	_embers.amount = 34
+	_embers.lifetime = 6.0
+	_embers.preprocess = 6.0
+	_embers.local_coords = false
+	_embers.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+	_embers.emission_box_extents = Vector3(9.0, 0.6, 9.0)
+	_embers.direction = Vector3(0.2, 1.0, 0.1)
+	_embers.spread = 35.0
+	_embers.gravity = Vector3.ZERO
+	_embers.initial_velocity_min = 0.15
+	_embers.initial_velocity_max = 0.45
+	_embers.scale_amount_min = 0.5
+	_embers.scale_amount_max = 1.3
+	var fade := Gradient.new()
+	fade.offsets = PackedFloat32Array([0.0, 0.2, 0.75, 1.0])
+	fade.colors = PackedColorArray([Color(1, 1, 1, 0), Color.WHITE, Color(1, 1, 1, 0.7), Color(1, 1, 1, 0)])
+	_embers.color_ramp = fade
+	_embers.mesh = _quad_mesh(Vector2(0.055, 0.055))
+	var ember := _halo_material(Color(1.0, 0.55, 0.2)).duplicate() as StandardMaterial3D
+	ember.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	ember.vertex_color_use_as_albedo = true
+	ember.albedo_color = Color(1.0, 0.5, 0.18)
+	_embers.material_override = ember
+	_embers.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(_embers)
+	# Le bord de l'écran, un peu plus sombre (sous l'interface).
+	var layer := CanvasLayer.new()
+	layer.layer = 0
+	var vignette := ColorRect.new()
+	vignette.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	vignette.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	vignette.material = ShaderMaterial.new()
+	(vignette.material as ShaderMaterial).shader = preload("res://assets/shaders/vignette.gdshader")
+	layer.add_child(vignette)
+	add_child(layer)
+
+
+# ---------------------------------------------------------------------------
+# La qualité des graphismes (réglage « Graphismes », voir sound.gd)
+# ---------------------------------------------------------------------------
+
+## Les paliers de secours : si le téléphone ne tient pas la cadence (il chauffe, ou il est
+## modeste), on allège tout seul : [taille du rendu 3D, ombres portées].
+const RELIEF := [[1.0, true], [0.85, true], [0.8, false], [0.66, false], [0.55, false]]
+const SLOW_FPS := 46.0         ## Sous cette cadence pendant FPS_WINDOW, on descend d'un palier.
+const FPS_WINDOW_MSEC := 3000
+
+var _relief := 0
+var _fps_start := 0
+var _fps_frames := 0
+
+
+func _apply_quality() -> void:
+	var quality: int = Sound.graphics_quality
+	var step: Array = RELIEF[_relief]
+	var viewport := get_viewport()
+	viewport.scaling_3d_scale = minf(step[0], 0.7 if quality == Sound.Quality.LOW else 1.0)
+	viewport.msaa_3d = [Viewport.MSAA_DISABLED, Viewport.MSAA_2X, Viewport.MSAA_4X][quality]
+	_sun.shadow_enabled = quality == Sound.Quality.HIGH and step[1] and Sound.lighting_enabled
+	_environment.glow_enabled = quality != Sound.Quality.LOW
+	_embers.visible = quality != Sound.Quality.LOW
+	_embers.emitting = _embers.visible
+
+
+func _exit_tree() -> void:
+	get_viewport().scaling_3d_scale = 1.0
+
+
+## Mesure la vraie cadence (le « delta » est faussé par la vitesse x2 / x3 du jeu).
+func _watch_frame_rate() -> void:
+	if not (OS.has_feature("mobile") or OS.has_feature("web")) or _relief >= RELIEF.size() - 1:
+		return
+	var now := Time.get_ticks_msec()
+	_fps_frames += 1
+	if now - _fps_start < FPS_WINDOW_MSEC:
+		return
+	var fps := _fps_frames * 1000.0 / (now - _fps_start)
+	# Une fenêtre bien plus longue que prévu : le jeu était en pause ou en arrière-plan.
+	var trusted := _fps_start > 0 and _time > 6.0 and now - _fps_start < FPS_WINDOW_MSEC + 500
+	_fps_start = now
+	_fps_frames = 0
+	if trusted and fps < SLOW_FPS:
+		_relief += 1
+		_apply_quality()
 
 
 ## La lueur d'une entrée des héros (la seconde s'ouvre en cours de partie).
@@ -1488,21 +1584,44 @@ func _light(at: Vector3, color: Color, light_range: float, energy: float) -> Omn
 	return light
 
 
+## Le halo d'une flamme : une tache de lumière dans l'air, face à la caméra. C'est ce qui
+## donne l'impression d'un air chargé de poussière, pour presque rien.
+func _add_halo(light: OmniLight3D, size: float) -> void:
+	if not Sound.lighting_enabled:
+		return
+	var halo := MeshInstance3D.new()
+	halo.mesh = _quad_mesh(Vector2(size, size))
+	halo.material_override = _halo_material(light.light_color)
+	halo.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	light.add_child(halo)
+
+
+func _halo_material(color: Color) -> StandardMaterial3D:
+	if not _glow_materials.has(color):
+		var material := StandardMaterial3D.new()
+		material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		material.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		material.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+		material.albedo_texture = soft_disc()
+		material.albedo_color = Color(color, 0.30)
+		material.disable_fog = true
+		_glow_materials[color] = material
+	return _glow_materials[color]
+
+
 func _gem(color: Color, glow: Color, size := 1.0) -> MeshInstance3D:
 	var gem := MeshInstance3D.new()
 	var shape := SphereMesh.new()
 	shape.radius = 0.35 * size
-	shape.height = 0.9 * size
-	shape.radial_segments = 6
-	shape.rings = 2
-	gem.mesh = shape
-	var material := StandardMaterial3D.new()
-	material.albedo_color = color
-	material.emission_enabled = true
-	material.emission = glow
-	material.emission_energy_multiplier = 0.8
-	material.metallic = 0.3
-	material.roughness = 0.3
+	shape.height = 0.95 * size
+	shape.radial_segments = 7
+	shape.rings = 3
+	gem.mesh = _faceted(shape)
+	var material := ShaderMaterial.new()
+	material.shader = preload("res://assets/shaders/gem.gdshader")
+	material.set_shader_parameter("deep", color)
+	material.set_shader_parameter("glow", glow)
 	gem.material_override = material
 	add_child(gem)
 	return gem
@@ -1531,20 +1650,64 @@ func _build_heart_and_portal() -> void:
 		_rival_heart.position = to_3d(map.cell_to_world(map.rival_heart_cell), 0.75)
 		_light(_rival_heart.position, Color(0.4, 0.6, 1.0), 6.0, 1.8)
 
-	var portal := MeshInstance3D.new()
-	var ring := TorusMesh.new()
-	ring.inner_radius = 0.3
-	ring.outer_radius = 0.45
-	portal.mesh = ring
-	var material := StandardMaterial3D.new()
-	material.albedo_color = Color("6a1b9a")
-	material.emission_enabled = true
-	material.emission = Color("b388ff")
-	portal.material_override = material
-	portal.position = to_3d(map.cell_to_world(map.portal_cell), 0.55)
-	portal.rotation_degrees = Vector3(90, 45, 0)
-	add_child(portal)
-	_light(portal.position, Color(0.7, 0.4, 1.0), 5.0, 1.6)
+	_build_portal(to_3d(map.cell_to_world(map.portal_cell)))
 	_light(to_3d(map.cell_to_world(map.entrance_cell), 1.2), Color(0.8, 0.85, 1.0), 4.0, 1.0)
 	for gate in map.extra_entrances:
 		add_entrance_light(gate)
+
+
+## Le portail des créatures : une arche de pierres cornues autour d'un tourbillon.
+func _build_portal(at: Vector3) -> void:
+	var gate := Node3D.new()
+	gate.position = at
+	gate.rotation.y = PI / 4 # Face à la caméra de départ.
+	add_child(gate)
+	var stone := StandardMaterial3D.new()
+	stone.albedo_texture = preload("res://assets/tiles_hd/wall_stone.png")
+	stone.albedo_color = Color(0.62, 0.55, 0.72)
+	stone.uv1_triplanar = true
+	stone.roughness = 0.85
+	var rune := VoxelModels.material(Color(0.75, 0.45, 1.0), true)
+	var center := Vector3(0, 0.98, 0)
+	const STONES := 15
+	for i in STONES:
+		var angle := TAU * i / STONES + PI / 2
+		var out := Vector3(cos(angle), sin(angle), 0)
+		var big := i % 2 == 0
+		var block := _part(gate, BoxMesh.new(), stone, center + out * 0.93)
+		(block.mesh as BoxMesh).size = Vector3(0.30 if big else 0.22, 0.37, 0.36 if big else 0.27)
+		block.rotation.z = angle
+		if big:
+			for face in [-1.0, 1.0]:
+				var glyph := _part(gate, BoxMesh.new(), rune, center + out * 0.93 + Vector3(0, 0, 0.18 * face))
+				(glyph.mesh as BoxMesh).size = Vector3(0.15, 0.05, 0.02)
+				glyph.rotation.z = angle
+	for side in [-1.0, 1.0]: # Les cornes, de part et d'autre du sommet.
+		var horn := CylinderMesh.new()
+		horn.top_radius = 0.0
+		horn.bottom_radius = 0.12
+		horn.height = 0.62
+		horn.radial_segments = 6
+		_part(gate, horn, stone, center + Vector3(0.72 * side, 1.0, 0)).rotation.z = -0.55 * side
+	for i in 2: # Les marches.
+		var step := CylinderMesh.new()
+		step.top_radius = 1.32 - 0.28 * i
+		step.bottom_radius = step.top_radius + 0.05
+		step.height = 0.09
+		step.radial_segments = 8
+		_part(gate, step, stone, Vector3(0, 0.045 + 0.09 * i, 0))
+	var swirl := ShaderMaterial.new()
+	swirl.shader = preload("res://assets/shaders/portal.gdshader")
+	swirl.set_shader_parameter("noise_map", TerrainMesh.noise())
+	_part(gate, _quad_mesh(Vector2(1.66, 1.66)), swirl, center)
+	var light := _light(at + center, Color(0.68, 0.42, 1.0), 6.0, 1.7)
+	_add_halo(light, 3.4)
+
+
+func _part(parent: Node3D, mesh: Mesh, material: Material, at: Vector3) -> MeshInstance3D:
+	var node := MeshInstance3D.new()
+	node.mesh = mesh
+	node.material_override = material
+	node.position = at
+	parent.add_child(node)
+	return node

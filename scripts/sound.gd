@@ -92,6 +92,11 @@ const DEFAULT_INTERVAL_MS := 40
 var music_enabled := true
 var sfx_enabled := true
 ## Réglage graphique (rangé ici avec les autres réglages) : éclairage dynamique.
+signal graphics_changed
+## La finesse de l'image 3D : LOW pour un petit téléphone, HIGH avec ombres portées.
+enum Quality { LOW, MEDIUM, HIGH }
+const QUALITY_NAMES := ["légers", "moyens", "élevés"]
+var graphics_quality: int = Quality.HIGH
 var lighting_enabled := true
 ## Vue 3D (sinon : la vue isométrique 2D d'origine).
 var view_3d_enabled := true
@@ -158,6 +163,8 @@ func _ready() -> void:
 	add_child(_voice)
 
 	_load_settings()
+	if OS.has_feature("mobile"):
+		Engine.max_fps = 60 # Un écran à 120 Hz ferait chauffer le téléphone pour rien.
 
 
 ## Les fondus de la musique avancent en temps réel (même en pause ou en accéléré).
@@ -304,6 +311,7 @@ func make_settings_buttons() -> Array[Button]:
 	return [
 		_make_toggle("Musique", func() -> bool: return music_enabled, set_music_enabled),
 		_make_toggle("Effets sonores", func() -> bool: return sfx_enabled, set_sfx_enabled),
+		_make_quality_button(),
 		_make_toggle("Éclairage", func() -> bool: return lighting_enabled, set_lighting_enabled),
 		_make_toggle("Vue 3D", func() -> bool: return view_3d_enabled, set_view_3d_enabled),
 		_make_toggle("Sang", func() -> bool: return blood_enabled, set_blood_enabled),
@@ -323,6 +331,21 @@ func set_blood_enabled(enabled: bool) -> void:
 func set_lighting_enabled(enabled: bool) -> void:
 	lighting_enabled = enabled
 	_save_settings()
+
+
+## Un bouton qui passe d'une qualité à la suivante (effet immédiat, même en pause).
+func _make_quality_button() -> Button:
+	var button := Button.new()
+	button.custom_minimum_size = Vector2(320, 60)
+	button.add_theme_font_size_override("font_size", 24)
+	button.text = "Graphismes : %s" % QUALITY_NAMES[graphics_quality]
+	button.pressed.connect(func() -> void:
+		graphics_quality = (graphics_quality + 1) % QUALITY_NAMES.size()
+		button.text = "Graphismes : %s" % QUALITY_NAMES[graphics_quality]
+		play("click")
+		_save_settings()
+		graphics_changed.emit())
+	return button
 
 
 func _make_toggle(label: String, is_on: Callable, set_on: Callable) -> Button:
@@ -345,6 +368,7 @@ func _load_settings() -> void:
 	if config.load(SETTINGS_PATH) == OK:
 		music_enabled = config.get_value("audio", "music", true)
 		sfx_enabled = config.get_value("audio", "sfx", true)
+		graphics_quality = clampi(config.get_value("graphics", "quality", Quality.HIGH), 0, Quality.HIGH)
 		lighting_enabled = config.get_value("graphics", "lighting", true)
 		view_3d_enabled = config.get_value("graphics", "view_3d", true)
 		blood_enabled = config.get_value("graphics", "blood", true)
@@ -354,6 +378,7 @@ func _save_settings() -> void:
 	var config := ConfigFile.new()
 	config.set_value("audio", "music", music_enabled)
 	config.set_value("audio", "sfx", sfx_enabled)
+	config.set_value("graphics", "quality", graphics_quality)
 	config.set_value("graphics", "lighting", lighting_enabled)
 	config.set_value("graphics", "view_3d", view_3d_enabled)
 	config.set_value("graphics", "blood", blood_enabled)

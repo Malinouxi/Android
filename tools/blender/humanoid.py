@@ -56,6 +56,7 @@ class Context:
 
 def build(name, spec, export_path=None):
     scene = lp.new_scene(name)
+    lp.sculpt(True)
     ctx = Context(scene, spec)
     w = spec.get("width", 1.0)
     body = ctx.pivots["body"] = pivot(scene, "body")
@@ -90,6 +91,7 @@ def build(name, spec, export_path=None):
         part.finish()
     # Les pivots deviennent un squelette, avec ses animations (rig.py, clips.py).
     clips.bake(rig.build(scene))
+    lp.paint(scene)
     if export_path:
         lp.export_glb(scene, export_path)
     return scene
@@ -106,11 +108,11 @@ def _torso(ctx, w):
     part.loft([
         ((0, 0, 0.26), 0.1 * w, 0.07),
         ((0, 0, 0.34), 0.095 * w, 0.068),
-        ((0, -0.005, 0.44), 0.12 * w, 0.078),
-        ((0, -0.005, 0.53), 0.14 * w, 0.082),
-        ((0, 0, 0.6), 0.14 * w, 0.075),
-        ((0, 0, 0.645), 0.085 * w, 0.06),
-        ((0, 0, 0.68), 0.045, 0.045),
+        ((0, -0.005, 0.44), 0.125 * w, 0.078),
+        ((0, -0.005, 0.53), 0.158 * w, 0.081),
+        ((0, 0, 0.595), 0.168 * w, 0.076),
+        ((0, 0, 0.645), 0.105 * w, 0.066),
+        ((0, 0, 0.69), 0.05, 0.05),
     ], top, sides=8)
     if "robe" in spec:
         # La robe tombe jusqu'aux pieds, évasée.
@@ -150,10 +152,14 @@ def _arm(ctx, pivot_name, side, w):
     sleeve = ctx.mat("robe" if "robe" in spec else "top")
     hands = ctx.mat("hands", spec.get("hands", spec["skin"]))
     part.loft([
-        ((0.01 * side, 0, 0.04), 0.035 * w, 0.035),
-        ((0.01 * side, 0, 0.0), 0.05 * w, 0.05),
-        ((0.005 * side, 0, -0.12), 0.042 * w, 0.042),
-        ((0, 0, -0.2), 0.04 * w, 0.04),
+        # L'épaule part DANS le torse : le bras tient au corps, même levé.
+        ((-0.085 * side * w, 0, -0.025), 0.022, 0.022),
+        ((-0.018 * side * w, 0, 0.018), 0.048 * w, 0.052),
+        ((0.010 * side, 0, -0.015), 0.060 * w, 0.060),
+        ((0.008 * side, 0, -0.07), 0.050 * w, 0.051),
+        ((0.003 * side, 0.004, -0.12), 0.041 * w, 0.042),
+        ((0, -0.002, -0.16), 0.045 * w, 0.045),
+        ((0, 0, -0.205), 0.037 * w, 0.037),
         ((0, -0.005, -0.235), 0.04 * w, 0.04 * w),
     ], sleeve, sides=6)
     if "robe" in spec:
@@ -212,6 +218,7 @@ def _head(ctx):
         part.loft([(p(0, -0.09, 0.015), 0.014 * s, 0.01 * s), (p(0, -0.113, -0.015), 0.018 * s, 0.014 * s)],
                   skin, sides=5)
         _eyes(ctx, part, s)
+        _expression(ctx, part, s, kind)
     hat = ctx.mat("head_color") if "head_color" in ctx.spec else None
     HEADGEAR.get(kind, lambda *a: None)(ctx, part, s, p, hat, skin)
     if "beard" in spec:
@@ -223,6 +230,24 @@ def _head(ctx):
         for side in (-1, 1):
             part.cone(p(0.04 * side, -0.09, -0.06), p(0.05 * side, -0.105, -0.01), 0.011 * s,
                       ctx.mat("tusk", "fffde7"), sides=4)
+
+
+def _expression(ctx, part, s, kind):
+    """Des sourcils (froncés chez les créatures, dont les yeux brillent) et une bouche."""
+    if kind in ("hood", "helm_gold"):
+        return
+    color = ctx.spec.get("eyes", "1a1a1a")
+    fierce = max(int(color[i:i + 2], 16) for i in (0, 2, 4)) > 150
+    skin = ctx.spec["skin"]
+    dark = "".join("%02x" % int(int(skin[i:i + 2], 16) * (0.45 if fierce else 0.40)) for i in (0, 2, 4))
+    brow = ctx.mat("brow", dark)
+    drop = 0.014 if fierce else -0.003
+    for side in (-1, 1):
+        part.slab(mirrored([(s * 0.014, s * -0.112, s * (0.050 - drop)), (s * 0.068, s * -0.098, s * 0.052),
+                            (s * 0.066, s * -0.098, s * 0.064), (s * 0.014, s * -0.112, s * (0.066 - drop))], side),
+                  (0, s * 0.03, 0), brow)
+    if "beard" not in ctx.spec:
+        part.box((0, s * -0.0935, s * -0.052), (s * 0.055, s * 0.012, s * 0.009), brow)
 
 
 def _eyes(ctx, part, s, y=-0.103, z=0.025, width=0.028, height=0.018, spread=0.042):

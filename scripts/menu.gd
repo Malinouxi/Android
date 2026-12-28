@@ -53,7 +53,7 @@ func _build_background() -> void:
 	for dy in range(-6, 7):
 		for dx in range(-6, 7):
 			var cell := _map.heart_cell + Vector2i(dx, dy)
-			if _map.is_diggable(cell) and randf() < 0.45:
+			if _map.is_diggable(cell) and randf() < 0.14:
 				_map.set_mark(cell, true)
 
 	_camera = Camera2D.new()
@@ -178,7 +178,7 @@ func _build_ui() -> void:
 	column.add_child(_make_label("Creuse, bâtis, et défends ton cœur contre les héros.", 16, Color("d7ccc8"), 6))
 
 	var save := SaveGame.read()
-	var continue_button := _make_button("Continuer", Art.HEART, _on_continue_pressed)
+	var continue_button := _make_button("Continuer", Hud.hd("heart"), _on_continue_pressed)
 	if save.is_empty():
 		continue_button.disabled = true
 	else:
@@ -188,16 +188,16 @@ func _build_ui() -> void:
 		continue_button.custom_minimum_size.y = 68
 		continue_button.add_theme_stylebox_override("normal", Ui.primary_button_style())
 	column.add_child(continue_button)
-	column.add_child(_make_button("Campagne", Art.ENTRANCE, func() -> void:
+	column.add_child(_make_button("Campagne", Hud.hd("arch"), func() -> void:
 		get_tree().change_scene_to_file(LEVELS_SCENE)))
-	column.add_child(_make_button("Partie libre", preload("res://assets/icons/pickaxe.png"), _on_new_game_pressed))
-	column.add_child(_make_button("Codex des règles", Art.ROOM_PROPS[Rooms.Type.LIBRARY], func() -> void:
+	column.add_child(_make_button("Partie libre", Hud.hd("pickaxe"), _on_new_game_pressed))
+	column.add_child(_make_button("Codex des règles", Hud.hd("bookshelf"), func() -> void:
 		_ui_root.add_child(Codex.new())))
-	column.add_child(_make_button("Réglages", Art.ROOM_PROPS[Rooms.Type.WORKSHOP], func() -> void:
+	column.add_child(_make_button("Réglages", Hud.hd("anvil"), func() -> void:
 		_settings_overlay.visible = true))
 	# Dans un navigateur (version web), on ne quitte pas : on ferme l'onglet.
 	if not OS.has_feature("web"):
-		column.add_child(_make_button("Quitter", Art.DOOR, func() -> void: get_tree().quit()))
+		column.add_child(_make_button("Quitter", Hud.hd("door"), func() -> void: get_tree().quit()))
 
 	# Le bas du panneau : date de la sauvegarde et crédits.
 	var spacer := Control.new()

@@ -244,14 +244,23 @@ règles**, **Réglages**, **Quitter** (absent de la version web).
   (créatures, héros, ouvriers) ont un squelette (coudes, genoux, cape, queue, ailes) et 20 clips
   d'animation joués par `AnimationPlayer` (marche, coup, mort, repos, et une pose par activité : dormir, manger,
   boire, étudier, forger, prier, méditer...) ; les bêtes et le mobilier sont animés par pivots. La salle du trône entoure le cœur ; chaque salle a sa lumière, les torches vacillent.
+- **Terrain** (`scripts/terrain_mesh.gd`, `assets/shaders/`) : roche irrégulière, sol pavé, murs à créneaux,
+  filons d'or et cristaux en relief ; textures avec relief éclairé, ombres de contact, lave, portail et
+  flammes animés, braises dans l'air, brouillard et vignettage.
+- **Personnages** arrondis, aux épaules rattachées, avec sourcils et bouche ; leurs couleurs et l'ombre des
+  creux sont peintes dans les sommets (`lowpoly.paint`), ce qui divise leurs ordres de dessin.
+- **Écran large** (20:9) : barre du bas plus fine, marges autour de la caméra frontale, portrait 3D vivant de
+  la créature choisie.
 - **Effets des sorts** modélisés dans Blender (`assets/models/fx/`, affichés par `scripts/fx_3d.gd`) :
   foudre, toile, flammes, rochers, spectre, dôme, œil, main squelettique, cercles magiques ; envoûtements
-  visibles sur les unités. Pensé pour un téléphone moyen de gamme : 4 lumières passagères au plus, pas
-  d'ombres dynamiques, simples reflets sur les pavés et le sang frais.
+  visibles sur les unités. Pensé pour un téléphone moyen de gamme : 4 lumières passagères au plus,
+  une seule lumière à ombres, simples reflets sur les pavés et le sang frais.
 - **Sang** au sol et sur les murs là où l'on se bat ; il pâlit et disparaît au bout de 40 s.
 - **Son** : musique gothique adaptative (calme / assaut / victoire / défaite) et effets sonores, tout
   composé par calcul ; le Seigneur du médaillon parle.
-- **Réglages** (menu principal et pause) : Musique, Effets sonores, **Éclairage** (à couper sur un petit
+- **Réglages** (menu principal et pause) : Musique, Effets sonores, **Graphismes** (légers, moyens ou
+  élevés : ombres, finesse des bords ; sur téléphone et sur le web, le jeu allège aussi l'image tout seul
+  sous 46 images par seconde), **Éclairage** (à couper sur un petit
   téléphone), **Vue 3D**, **Sang**.
 
 ## Version web (jouer dans le navigateur)
@@ -331,6 +340,8 @@ Quel morceau joue à quel moment : `play_music` dans `scripts/main.gd` et `scrip
   Tout reconstruire :
   `blender --background --python tools/blender/build_all.py` (les effets : `spell_fx.build_all(...)`).
   Ils marchent aussi avec le module Python `bpy` (`pip install bpy`) au lieu de Blender.
+  Seulement quelques personnages (plusieurs commandes peuvent tourner en parallèle) :
+  `python tools/blender/build_all.py orc knight`.
   Les antres seules (7 créatures, 9 modèles de salle), avec des aperçus en image :
   `blender --background --python tools/blender/build_dens.py -- --preview <dossier>`.
 - **Interface** : icônes peintes, découpées dans les planches `tools/reference/hud_panel*.png` par
@@ -338,7 +349,9 @@ Quel morceau joue à quel moment : `play_music` dans `scripts/main.gd` et `scrip
   viennent de Blender (`tools/blender/icons.py` → `assets/icons_hd/`). Le jeu prend l'icône peinte si elle
   existe (`Hud.hd` dans `scripts/hud.gd`). Cadres « pierre et braise » (pierre fissurée, liseré rouge, cornes
   et crânes) : `python3 tools/hud_gothic.py` → `assets/ui_hd/` (numpy, sans Blender).
-- **Textures HD** du sol et des murs : `tools/textures_hd.py` ; taches de sang : `tools/blood_decals.py`.
+- **Terrain 3D** : `python3 tools/terrain_textures.py` (numpy et Pillow) → `assets/terrain/`. Garder les fichiers
+  `.import` de ce dossier dans Git : ils disent à Godot de lire les images comme des piles de textures.
+- **Textures HD** (vue 2D, objets) du sol et des murs : `tools/textures_hd.py` ; taches de sang : `tools/blood_decals.py`.
 - **Pixel art 32 × 32** (vue 2D, portraits, petites icônes) : `tools/art32.py`, lancé par
   `python3 tools/generate_art.py` (il faut Pillow et numpy) ; attention, il écrase les PNG de `assets/`.
   La liste des images est dans `scripts/art.gd`.
@@ -351,7 +364,8 @@ Quel morceau joue à quel moment : `play_music` dans `scripts/main.gd` et `scrip
 3. Appuie sur **F5** (ou ▶) pour jouer sur ton ordinateur : la souris fait office de doigt.
 4. Vérifier l'affichage sans téléphone : `godot --path . -s res://tools/screenshots.gd` (captures du menu,
    du codex, d'une partie, d'un combat...) ; le portrait du Seigneur : `tools/portrait_test.gd` ;
-   les antres et les poses des créatures : `tools/dens_test.gd`.
+   les antres et les poses des créatures : `tools/dens_test.gd` (avec `--fixed-fps 60`) ;
+   les écrans principaux au format 20:9 d'un téléphone : `tools/visual_test.gd`.
 
 ## Tester sur un téléphone Android
 
@@ -385,6 +399,9 @@ scripts/traits.gd          Traits de caractère          scripts/nemeses.gd   Re
 scripts/combos.gd          Combos secrets               scripts/levels.gd    Niveaux de la campagne
 scripts/rules.gd           LES RÈGLES : réglages généraux, version des règles, nouveautés
 scripts/view_3d.gd         La vue 3D (carte, unités, lumières, caméra)
+scripts/terrain_mesh.gd    Le maillage du terrain 3D (roche, murs, sols) et ses matériaux
+scripts/unit_portrait.gd   Le portrait 3D de la créature choisie
+assets/shaders/            Terrain, lave, portail, flammes, cristaux, marques, vignettage
 scripts/fx_3d.gd           Effets 3D : sorts, sol qui brûle, envoûtements, sang, budget de lumières
 scripts/voxel_models.gd    Chargement des modèles Blender (et modèles en blocs de secours)
 scripts/fx.gd              Effets communs 2D/3D : particules, chiffres, tremblements, éclairs
@@ -455,3 +472,4 @@ Résumé des étapes (les détails des règles de chaque version sont dans *Code
     argentier, Bourreau, Gargouille, Oracle des ombres, Nécromancien) ; poses animées pour chaque activité.
 46. L'IA de tes créatures (2.8) : choix de la cible, appel à l'aide, défense du cœur, tireurs qui reculent,
     ouvriers qui fuient les héros ; test sans écran `tools/ai_test.gd`.
+47. Refonte graphique : terrain, lumières, personnages, portail et interface 20:9 ; réglage « Graphismes ».

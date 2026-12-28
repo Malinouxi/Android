@@ -44,8 +44,36 @@ def new_scene(name):
         bpy.data.meshes.remove(mesh)
     scene = bpy.data.scenes.new(name)
     scene["lowpoly_character"] = True
+    sculpt(False)
     bpy.context.window.scene = scene
     return scene
+
+
+# Vrai pour les personnages : loft() arrondit les formes, box() adoucit les arêtes.
+SCULPT = False
+
+
+def sculpt(enabled):
+    global SCULPT
+    SCULPT = enabled
+
+
+def _refine(sections):
+    """Ajoute une section au milieu de chaque segment, sur une courbe douce (Catmull-Rom) :
+    un bras taillé en quatre anneaux devient un bras galbé."""
+    if len(sections) < 3:
+        return sections
+    rows = [tuple(center) + (rx, ry) for center, rx, ry in sections]
+    out = []
+    for i in range(len(rows) - 1):
+        a, b, c, d = rows[max(i - 1, 0)], rows[i], rows[i + 1], rows[min(i + 2, len(rows) - 1)]
+        out.append(b)
+        middle = [(9 * (q + r) - p - s) / 16 for p, q, r, s in zip(a, b, c, d)]
+        for k in (3, 4):  # Jamais plus fin ni plus épais que ses voisins : pas de bourrelet.
+            middle[k] = min(max(middle[k], min(b[k], c[k])), max(b[k], c[k]) * 1.04)
+        out.append(tuple(middle))
+    out.append(rows[-1])
+    return [(row[:3], row[3], row[4]) for row in out]
 
 
 def material(name, color, emission=0.0, double_sided=False, texture=None):
@@ -145,6 +173,13 @@ class Part:
         le rayon x est le long de X et le rayon y le long de Y.
         """
         index = self._mat_index(mat)
+        smooth = SCULPT and sides >= 5
+        if smooth:
+            # Un cercle est plus large qu'un octogone : on le resserre un peu, pour que
+            # les yeux, visières et broderies posés sur la surface restent visibles.
+            tight = (1 + math.cos(math.pi / sides)) / 2
+            sections = [(c, rx * tight, ry * tight) for c, rx, ry in _refine(sections)]
+            sides = max(sides + 2, 8 if max(s[1] for s in sections) < 0.035 else 12)
         centers = [Vector(s[0]) for s in sections]
         twist = math.pi / sides if twist is None else twist
         rings = []
@@ -166,6 +201,7 @@ class Part:
                 k2 = (k + 1) % sides
                 face = self.bm.faces.new((a[k], a[k2], b[k2], b[k]))
                 face.material_index = index
+                face.smooth = smooth
         if cap_start:
             self.bm.faces.new(list(reversed(rings[0]))).material_index = index
         if cap_end:
@@ -187,6 +223,10 @@ class Part:
             verts.append(self.bm.verts.new((cx + x * cos - y * sin, cy + x * sin + y * cos, cz + dz * sz)))
         for quad in ((0, 3, 2, 1), (4, 5, 6, 7), (0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7)):
             self.bm.faces.new([verts[i] for i in quad]).material_index = index
+        if SCULPT:
+            edges = {edge for vert in verts for edge in vert.link_edges}
+            bmesh.ops.bevel(self.bm, geom=list(edges), offset=min(size) * 0.22, segments=1,
+                            affect="EDGES", material=-1)
         return self
 
     def cone(self, base, tip, radius, mat, sides=5):
@@ -232,8 +272,9 @@ class Part:
         self.bm.free()
         for mat in self.materials:
             mesh.materials.append(mat)
-        for poly in mesh.polygons:
-            poly.use_smooth = False
+        if not SCULPT:
+            for poly in mesh.polygons:
+                poly.use_smooth = False
         if any("uv_tile" in mat for mat in self.materials):
             _box_uv(mesh)
         obj = bpy.data.objects.new(self.name, mesh)
@@ -268,6 +309,99 @@ def mirrored(points, side):
 
 
 # ---------------------------------------------------------------------------
+# La peinture : couleurs et ombres rangées dans les sommets
+# ---------------------------------------------------------------------------
+
+METAL_WORDS = ("steel", "plate", "blade", "gold", "buckle", "iron", "metal", "brass", "trim", "crown", "spike")
+
+
+def _to_srgb(c):
+    return 12.92 * c if c <= 0.0031308 else 1.055 * c ** (1 / 2.4) - 0.055
+
+
+def paint(scene):
+    """Peint les couleurs des matériaux dans les sommets, avec l'ombre des creux (occlusion
+    ambiante, par lancer de rayons), puis ne garde que deux à quatre matériaux :
+    <perso>_matte, <perso>_metal (voir _polish dans voxel_models.gd), les parties
+    double face, et celles qui brillent (yeux, orbes), inchangées.
+    Un personnage passe ainsi d'une quinzaine d'ordres de dessin à trois environ."""
+    from mathutils.bvhtree import BVHTree
+    bpy.context.view_layer.update()
+    objects = [o for o in scene.objects if o.type == "MESH"]
+    verts, faces = [], []
+    for obj in objects:
+        base = len(verts)
+        verts += [obj.matrix_world @ v.co for v in obj.data.vertices]
+        faces += [[base + i for i in poly.vertices] for poly in obj.data.polygons]
+    tree = BVHTree.FromPolygons(verts, faces)
+    rays = []
+    for k in range(28):  # Une spirale régulière sur la demi-sphère.
+        z = (k + 0.5) / 28
+        angle = k * 2.39996
+        r = math.sqrt(1 - z * z)
+        rays.append(Vector((r * math.cos(angle), r * math.sin(angle), z)))
+    for obj in objects:
+        mesh = obj.data
+        rotation = obj.matrix_world.to_3x3().normalized()
+        colors = mesh.color_attributes.new(name="Color", type="FLOAT_COLOR", domain="CORNER")
+        shade = {}
+        info = []
+        for mat in mesh.materials:
+            bsdf = next(n for n in mat.node_tree.nodes if n.type == "BSDF_PRINCIPLED")
+            glows = bsdf.inputs["Emission Strength"].default_value > 0 and max(
+                bsdf.inputs["Emission Color"].default_value[:3]) > 0
+            double = not mat.use_backface_culling
+            info.append((bsdf.inputs["Base Color"].default_value[:3], glows, double,
+                         any(word in mat.name for word in METAL_WORDS)))
+        for poly in mesh.polygons:
+            base, glows, _double, _metal = info[poly.material_index]
+            for loop_index in poly.loop_indices:
+                index = mesh.loops[loop_index].vertex_index
+                normal = mesh.vertices[index].normal if poly.use_smooth else poly.normal
+                key = (index, None if poly.use_smooth else poly.index)
+                if key not in shade:
+                    n = (rotation @ normal).normalized()
+                    at = obj.matrix_world @ mesh.vertices[index].co + n * 0.004
+                    side = n.orthogonal().normalized()
+                    other = n.cross(side)
+                    light = 0.0
+                    for ray in rays:
+                        hit = tree.ray_cast(at, side * ray.x + other * ray.y + n * ray.z, 0.22)
+                        light += 1.0 if hit[3] is None else min(1.0, hit[3] / 0.22) * 0.8
+                    light /= len(rays)
+                    # Plus sombre près du sol, un peu plus clair vers la tête et le ciel.
+                    ground = 0.72 + 0.28 * min(1.0, max(0.0, at.z) / 0.55)
+                    shade[key] = (0.28 + 0.78 * light) * ground * (1.0 + 0.10 * n.z)
+                s = shade[key]
+                color = (1, 1, 1) if glows else [_to_srgb(max(0.0, min(1.0, c * s * 1.12))) for c in base]
+                colors.data[loop_index].color = (*color, 1.0)
+        merged = []
+        slots = []
+        for mat, (_base, glows, double, metal) in zip(mesh.materials, info):
+            if glows:
+                target = mat
+            else:
+                kind = ("metal" if metal else "matte") + ("_double" if double else "")
+                target = material("%s_%s" % (scene.name, kind), "ffffff", double_sided=double)
+            if target not in merged:
+                merged.append(target)
+            slots.append(merged.index(target))
+        indices = [slots[poly.material_index] for poly in mesh.polygons]
+        mesh.materials.clear()
+        for mat in merged:
+            mesh.materials.append(mat)
+        for poly, slot in zip(mesh.polygons, indices):
+            poly.material_index = slot
+        mesh.color_attributes.active_color = colors
+    # Un bipède à squelette : toutes ses pièces en un seul maillage.
+    if any(o.type == "ARMATURE" for o in scene.objects) and len(objects) > 1:
+        for obj in scene.objects:
+            obj.select_set(obj in objects)
+        bpy.context.view_layer.objects.active = objects[0]
+        bpy.ops.object.join()
+
+
+# ---------------------------------------------------------------------------
 # Export
 # ---------------------------------------------------------------------------
 
@@ -286,6 +420,7 @@ def export_glb(scene, path):
         export_yup=True,
         export_apply=not animated,  # (Appliquer les modificateurs retirerait la peau.)
         export_materials="EXPORT",
+        export_vertex_color="ACTIVE" if any(o.type == "MESH" and o.data.color_attributes for o in scene.objects) else "NONE",
         export_cameras=False,
         export_lights=False,
         export_animations=animated,

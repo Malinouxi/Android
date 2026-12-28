@@ -282,7 +282,7 @@ func _build_bubble() -> void:
 	style.set_corner_radius_all(10)
 	style.corner_radius_top_left = 2
 	style.set_content_margin_all(8)
-	var hd := Ui.hd_frame("bubble", 10) # Le cadre HD de Blender, s'il existe.
+	var hd := Ui.hd_frame("bubble", 16) # Le cadre HD de Blender, s'il existe.
 	_bubble.add_theme_stylebox_override("panel", hd if hd != null else style)
 	_bubble.position = Vector2(SIZE - 6.0, SIZE * 0.62)
 	_bubble.mouse_filter = Control.MOUSE_FILTER_IGNORE

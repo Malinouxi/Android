@@ -18,7 +18,9 @@ from lowpoly import Part, mirrored, pivot
 
 def build(name, export_path=None):
     scene = lp.new_scene(name)
+    lp.sculpt(True)
     BUILDERS[name](scene)
+    lp.paint(scene)
     if export_path:
         lp.export_glb(scene, export_path)
     return scene

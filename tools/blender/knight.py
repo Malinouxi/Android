@@ -20,6 +20,7 @@ NECK = 0.74
 
 def build(export_path=None):
     scene = lp.new_scene("knight")
+    lp.sculpt(True)
     m = {
         "steel": lp.material("knight_steel", "b0bec5"),
         "plate": lp.material("knight_plate", "90a4ae"),
@@ -44,6 +45,7 @@ def build(export_path=None):
 
     # Les pivots deviennent un squelette, avec ses animations (rig.py, clips.py).
     clips.bake(rig.build(scene))
+    lp.paint(scene)
     if export_path:
         lp.export_glb(scene, export_path)
     return scene

@@ -198,8 +198,47 @@ static var _blender_scenes := {}
 static func _blender_model(path: String) -> Node3D:
 	if not _blender_scenes.has(path):
 		_blender_scenes[path] = load(path) if ResourceLoader.exists(path) else null
+		if _blender_scenes[path] != null:
+			_polish(_blender_scenes[path].instantiate(), not path.contains("/rooms/") and not path.contains("/fx/"))
 	var scene: PackedScene = _blender_scenes[path]
 	return null if scene == null else scene.instantiate() as Node3D
+
+
+const METALS := ["steel", "plate", "blade", "gold", "buckle", "iron", "metal", "brass", "trim", "crown", "spike"]
+
+
+## Affine les matériaux d'un modèle, une fois pour toutes (ils sont partagés par ses
+## copies). Les personnages reçoivent un liseré de lumière : ils se détachent du sol.
+static func _polish(root: Node, character_model: bool) -> void:
+	for node: MeshInstance3D in root.find_children("*", "MeshInstance3D", true, false):
+		for i in node.mesh.get_surface_count():
+			var m := node.mesh.surface_get_material(i) as BaseMaterial3D
+			if m == null:
+				continue
+			var kind := m.resource_name
+			if kind.begins_with("room_lava"): # La lave du trône coule, comme celle des cavernes.
+				node.mesh.surface_set_material(i, TerrainMesh.lava_material())
+				continue
+			m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+			if kind.begins_with("room_fire") or kind.begins_with("room_embers"):
+				m.emission_energy_multiplier *= 0.55 # Les vraies flammes éclairent déjà assez.
+			if kind.begins_with("room_throne_stone"):
+				m.albedo_color = Color(0.40, 0.17, 0.15) # Un basalte rouge sombre, pas du plastique.
+			for word: String in METALS:
+				if kind.contains(word): # Le métal accroche la lumière des torches.
+					m.metallic = 0.4
+					m.metallic_specular = 0.8
+					m.roughness = 0.38
+			if kind.contains("_matte") or kind.contains("_metal"):
+				# Couleurs et ombres peintes dans les sommets par lowpoly.paint().
+				m.vertex_color_use_as_albedo = true
+				m.vertex_color_is_srgb = true
+			if character_model:
+				m.rim_enabled = true
+				m.rim = 0.7
+				m.rim_tint = 0.35
+				m.roughness = minf(m.roughness, 0.75)
+	root.free()
 
 
 static func _blender_character(sprite: String) -> Node3D:
@@ -281,7 +320,41 @@ static func _blender_room(model_name: String) -> Node3D:
 		anim["wisp"] = root.get_node("wisp")
 		anim["wisp_y"] = anim["wisp"].position.y # Sa hauteur dans le modèle (il flotte autour).
 	root.set_meta("anim", anim)
+	for flame: Node3D in anim["flames"]:
+		_light_flame(flame)
 	return root
+
+
+static var _flame_quad: QuadMesh
+static var _flame_materials := {}
+
+
+## Remplace une flamme modélisée (une goutte opaque) par une vraie flamme : un carré animé
+## par assets/shaders/flame.gdshader, de la couleur de la goutte. Les bulles et les braises
+## du mobilier, qui sont aussi des pivots « flame_* », restent comme elles sont.
+static func _light_flame(flame: Node3D) -> void:
+	for part: MeshInstance3D in flame.find_children("*", "MeshInstance3D", true, false):
+		var source := part.mesh.surface_get_material(0) as BaseMaterial3D
+		if source == null or not source.resource_name.begins_with("room_fire"):
+			continue
+		var color := source.albedo_color
+		if not _flame_materials.has(color):
+			var material := ShaderMaterial.new()
+			material.shader = load("res://assets/shaders/flame.gdshader")
+			material.set_shader_parameter("noise_map", TerrainMesh.noise())
+			material.set_shader_parameter("outer", color)
+			_flame_materials[color] = material
+		if _flame_quad == null:
+			_flame_quad = QuadMesh.new()
+			_flame_quad.size = Vector2(0.75, 1.0)
+			_flame_quad.center_offset = Vector3(0, 0.5, 0)
+		var quad := MeshInstance3D.new()
+		quad.mesh = _flame_quad
+		quad.material_override = _flame_materials[color]
+		quad.scale = Vector3.ONE * part.mesh.get_aabb().size.y * 2.4
+		quad.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		part.visible = false
+		flame.add_child(quad)
 
 
 ## Teinte et transparence : on remplace les matériaux de toutes les pièces.

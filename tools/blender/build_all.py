@@ -16,6 +16,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
 
+import bpy  # noqa: E402,F401  (avant bmesh, avec le module Python « bpy »)
 import beasts  # noqa: E402
 import cast  # noqa: E402
 import demon  # noqa: E402
@@ -26,6 +27,17 @@ import lowpoly  # noqa: E402
 import rooms  # noqa: E402
 
 MODELS = os.path.join(os.path.dirname(os.path.dirname(HERE)), "assets", "models")
+
+
+def run_characters(names):
+    """Seulement certains personnages (on peut lancer plusieurs Python en parallèle) :
+        python tools/blender/build_all.py orc demon spider"""
+    for name in names:
+        out = os.path.join(MODELS, name + ".glb")
+        if name in ("demon", "knight"):
+            {"demon": demon, "knight": knight}[name].build(out)
+        else:
+            (beasts if name in beasts.BUILDERS else cast).build(name, out)
 
 
 def run():
@@ -47,4 +59,9 @@ def run():
 
 
 if __name__ == "__main__":
-    run()
+    chosen = [arg for arg in sys.argv[1:] if arg in cast.CHARACTERS or arg in beasts.BUILDERS
+              or arg in ("demon", "knight")]
+    if chosen:
+        run_characters(chosen)
+    else:
+        run()

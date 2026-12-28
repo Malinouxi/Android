@@ -87,11 +87,19 @@ var _unit_close: Button
 var _unit_mood: ProgressBar
 var _unit_details: Label
 var _refresh_timer := 0.0
+## Le modèle 3D montré dans la fiche (voir unit_portrait.gd).
+var _portrait_3d: UnitPortrait
+## Écran allongé (20:9, comme un Poco F5) : les outils tiennent sur un seul rang, et la
+## barre du bas s'affine pour laisser voir le donjon.
+var _wide := false
 
 const RED := Color("c62828")
 const LOG_LINES := 30 ## Nombre de messages gardés dans le journal (on remonte avec les flèches).
 const TOP_HEIGHT := 96
 const BOTTOM_HEIGHT := 244 ## Hauteur de la barre du bas (écran de 1280 x 720).
+const WIDE_MIN_WIDTH := 1500.0 ## Largeur à partir de laquelle l'écran est « allongé ».
+const BOTTOM_HEIGHT_WIDE := 182
+const TOOL_SIZE_WIDE := 88
 const TOOL_SIZE := 92 ## Côté des boutons d'outils (en pixels, écran de 1280 x 720).
 const CATEGORY_SIZE := 76 ## Côté des boutons de catégorie (à gauche : 6 catégories, sur 2 colonnes).
 const UNIT_SECTION_WIDTH := 370 ## Largeur de la fiche de créature (barre du bas).
@@ -160,7 +168,11 @@ func _ready() -> void:
 	_root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_root.mouse_filter = Control.MOUSE_FILTER_IGNORE # Laisse passer les touchers vers la carte.
 	_root.theme = get_tree().root.theme
+	_root.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS # Icônes et cadres HD : lissés.
 	add_child(_root)
+	_wide = _root.get_viewport_rect().size.x >= WIDE_MIN_WIDTH
+	_apply_safe_area()
+	get_viewport().size_changed.connect(_apply_safe_area)
 	# Le codex s'ouvre par-dessus tout (il marche aussi pendant la pause).
 	codex_pressed.connect(func() -> void: _root.add_child(Codex.new()))
 	_build_top_panel()
@@ -168,6 +180,23 @@ func _ready() -> void:
 	_build_bottom_bar()
 	_build_category_panel()
 	_build_portrait() # En dernier : le médaillon et sa bulle passent par-dessus.
+
+
+## Laisse libre le poinçon de la caméra et les coins arrondis du téléphone : l'interface
+## s'écarte des bords gauche et droit ; la vue 3D, elle, remplit tout l'écran.
+func _apply_safe_area() -> void:
+	if not OS.has_feature("mobile"):
+		return
+	var screen := Vector2(DisplayServer.window_get_size())
+	var safe := DisplayServer.get_display_safe_area()
+	if screen.x <= 0.0 or safe.size.x <= 0:
+		return
+	var scale := _root.get_viewport_rect().size.x / screen.x
+	# Les deux côtés pareils : le poinçon change de bord quand on retourne le téléphone.
+	var margin := maxf(maxf(safe.position.x, screen.x - safe.end.x), 0.0) * scale
+	margin = minf(margin, 80.0)
+	_root.offset_left = margin
+	_root.offset_right = -margin
 
 
 func _process(delta: float) -> void:
@@ -195,6 +224,16 @@ func _frame_style(border := Ui.EMBER, alpha := 0.95) -> StyleBox:
 	box.shadow_size = 6
 	box.set_content_margin_all(10)
 	return box
+
+
+## Le cadre avec une marge choisie : le texte reste À L'INTÉRIEUR du liseré rouge.
+func _padded_frame(horizontal: float, vertical: float) -> StyleBox:
+	var style := _frame_style()
+	style.content_margin_left = horizontal
+	style.content_margin_right = horizontal
+	style.content_margin_top = vertical
+	style.content_margin_bottom = vertical
+	return style
 
 
 func _framed_panel() -> PanelContainer:
@@ -276,11 +315,12 @@ func _build_top_panel() -> void:
 	row.add_child(heart_box)
 
 	var times := VBoxContainer.new()
-	times.add_theme_constant_override("separation", -2)
-	_wave_label = _make_label(19)
+	times.add_theme_constant_override("separation", -6)
+	times.alignment = BoxContainer.ALIGNMENT_CENTER
+	_wave_label = _make_label(18)
 	_wave_label.add_theme_color_override("font_color", Color("ff8a80"))
 	times.add_child(_wave_label)
-	_payday_label = _make_label(16)
+	_payday_label = _make_label(15)
 	_payday_label.add_theme_color_override("font_color", Color("d7ccc8"))
 	times.add_child(_payday_label)
 	row.add_child(times)
@@ -357,6 +397,7 @@ func _make_bar(color: Color, height: float) -> ProgressBar:
 ## En haut à droite : l'objectif du niveau et la recherche en cours.
 func _build_goal_panel() -> void:
 	_goal_panel = _framed_panel()
+	_goal_panel.add_theme_stylebox_override("panel", _padded_frame(28, 24))
 	_goal_panel.anchor_left = 1.0
 	_goal_panel.anchor_right = 1.0
 	_goal_panel.grow_horizontal = Control.GROW_DIRECTION_BEGIN
@@ -366,19 +407,21 @@ func _build_goal_panel() -> void:
 	var column := VBoxContainer.new()
 	column.add_theme_constant_override("separation", 4)
 	_goal_panel.add_child(column)
-	_goal_label = _make_label(19)
+	_goal_label = _make_label(18)
+	_goal_label.add_theme_constant_override("line_spacing", -6)
 	_goal_label.add_theme_color_override("font_color", Ui.GOLD)
-	_goal_label.custom_minimum_size = Vector2(SIDE_PANEL_WIDTH - 28, 0)
+	_goal_label.custom_minimum_size = Vector2(SIDE_PANEL_WIDTH - 40, 0)
 	_goal_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	column.add_child(_goal_label)
-	_research_label = _make_label(17)
+	_research_label = _make_label(16)
+	_research_label.add_theme_constant_override("line_spacing", -6)
 	_research_label.add_theme_color_override("font_color", Color("ce93d8"))
-	_research_label.custom_minimum_size = Vector2(SIDE_PANEL_WIDTH - 28, 0)
+	_research_label.custom_minimum_size = Vector2(SIDE_PANEL_WIDTH - 40, 0)
 	_research_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	column.add_child(_research_label)
 	# L'assaut contre le Colosse : visible seulement quand un Colosse est réveillé... ou endormi.
 	_assault_button = Button.new()
-	_assault_button.custom_minimum_size = Vector2(SIDE_PANEL_WIDTH - 28, 56)
+	_assault_button.custom_minimum_size = Vector2(SIDE_PANEL_WIDTH - 40, 56)
 	_assault_button.add_theme_font_size_override("font_size", 20)
 	_assault_button.visible = false
 	_assault_button.pressed.connect(func() -> void:
@@ -437,7 +480,8 @@ func _build_category_panel() -> void:
 func _build_bottom_bar() -> void:
 	_bottom_bar = _framed_panel()
 	_bottom_bar.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
-	_bottom_bar.offset_top = -BOTTOM_HEIGHT
+	_bottom_bar.offset_top = -(BOTTOM_HEIGHT_WIDE if _wide else BOTTOM_HEIGHT)
+	_bottom_bar.add_theme_stylebox_override("panel", _padded_frame(20, 22))
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 8)
 	_bottom_bar.add_child(row)
@@ -452,10 +496,10 @@ func _build_bottom_bar() -> void:
 	if ornament.texture != null:
 		ornament.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		ornament.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
-		ornament.offset_left = -32
-		ornament.offset_right = 32
-		ornament.offset_top = -36
-		ornament.offset_bottom = 28
+		ornament.offset_left = -20
+		ornament.offset_right = 20
+		ornament.offset_top = -38
+		ornament.offset_bottom = 2
 		ornament.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		_root.add_child(ornament)
 
@@ -511,7 +555,7 @@ func _build_tool_section(row: HBoxContainer) -> void:
 	header.add_child(_hand_label)
 	for tab_name: String in TABS:
 		var grid := GridContainer.new()
-		grid.columns = 5
+		grid.columns = 9 if _wide else 5
 		grid.add_theme_constant_override("h_separation", 4)
 		grid.add_theme_constant_override("v_separation", 4)
 		for tool: int in TABS[tab_name][1]:
@@ -544,6 +588,7 @@ func _build_log_section(row: HBoxContainer) -> void:
 	var arrows := VBoxContainer.new()
 	arrows.add_theme_constant_override("separation", 6)
 	arrows.alignment = BoxContainer.ALIGNMENT_CENTER
+	arrows.visible = not _wide # Barre fine : on remonte le journal en le faisant glisser.
 	row.add_child(arrows)
 	for arrow: Array in [["arrow_up", -1], ["arrow_down", 1]]:
 		var button := Button.new()
@@ -571,10 +616,12 @@ func _build_unit_section(row: HBoxContainer) -> void:
 	var frame := _slot_box(8)
 	frame.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	_unit_panel.add_child(frame)
+	_portrait_3d = UnitPortrait.new()
+	add_child(_portrait_3d)
 	_unit_portrait = TextureRect.new()
 	_unit_portrait.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	_unit_portrait.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	_unit_portrait.custom_minimum_size = Vector2(118, 118)
+	_unit_portrait.custom_minimum_size = Vector2(112, 112)
 	frame.add_child(_unit_portrait)
 	var column := VBoxContainer.new()
 	column.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -635,8 +682,8 @@ func _build_unit_section(row: HBoxContainer) -> void:
 func select_unit(creature: Creature) -> void:
 	_selected = creature
 	if creature == null:
+		_portrait_3d.show_unit(null)
 		_unit_portrait.texture = hd("demon")
-		_unit_portrait.texture_filter = CanvasItem.TEXTURE_FILTER_PARENT_NODE
 		_unit_portrait.modulate = Color(1, 1, 1, 0.35)
 		_unit_name.text = "Tes créatures"
 		_unit_bars.visible = false
@@ -645,7 +692,6 @@ pour voir sa fiche :
 vie, humeur, tâche."
 		_unit_close.visible = false
 		return
-	_unit_portrait.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST # Le portrait reste en pixel art.
 	_unit_portrait.modulate = Color.WHITE
 	_unit_bars.visible = true
 	_unit_close.visible = true
@@ -658,8 +704,8 @@ func _refresh_unit_panel() -> void:
 	if not is_instance_valid(_selected) or _selected.is_queued_for_deletion():
 		select_unit(null)
 		return
-	var info := _selected.sprite_info()
-	_unit_portrait.texture = Art.unit_frames(info[0], "idle")[0]
+	_portrait_3d.show_unit(_selected)
+	_unit_portrait.texture = _portrait_3d.get_texture()
 	_unit_name.text = "%s  niv. %d" % [_selected.display_name(), _selected.level]
 	_unit_hp.max_value = _selected.max_hp
 	_unit_hp.value = _selected.hp
@@ -709,7 +755,7 @@ func _make_tool_button(tool: int) -> Button:
 	button.toggle_mode = true
 	button.button_group = _tool_group
 	button.button_pressed = tool == Tool.DIG
-	button.custom_minimum_size = Vector2(TOOL_SIZE, TOOL_SIZE)
+	button.custom_minimum_size = Vector2.ONE * (TOOL_SIZE_WIDE if _wide else TOOL_SIZE)
 	button.add_theme_font_size_override("font_size", 20)
 	button.add_theme_constant_override("icon_max_width", TOOL_SIZE)
 	_tight(button)
@@ -804,7 +850,8 @@ func set_payday(seconds_left: int, due := 0, income := 0, affordable := true) ->
 func set_heart(hp: float, max_hp: float) -> void:
 	_heart_bar.max_value = max_hp
 	_heart_bar.value = hp
-	_heart_label.text = "Cœur %d / %d" % [hp, max_hp]
+	# Barre étroite (écran 16:9) : le cristal dit déjà qu'il s'agit du cœur.
+	_heart_label.text = ("Cœur %d / %d" if _wide else "%d / %d") % [hp, max_hp]
 
 
 ## wave = numéro de la prochaine vague, seconds_left = temps avant son arrivée.
@@ -846,8 +893,15 @@ func show_pause_menu() -> void:
 	column.add_child(_make_big_button("Sauvegarder", save_pressed))
 	column.add_child(_make_big_button("Codex des règles", codex_pressed))
 	column.add_child(_make_big_button("Sauvegarder et quitter", menu_pressed))
+	# Les réglages sur deux colonnes : le menu tient dans la hauteur de l'écran.
+	var settings := GridContainer.new()
+	settings.columns = 2
+	settings.add_theme_constant_override("h_separation", 10)
+	settings.add_theme_constant_override("v_separation", 8)
 	for button in Sound.make_settings_buttons():
-		column.add_child(button)
+		button.custom_minimum_size.y = 52
+		settings.add_child(button)
+	column.add_child(settings)
 
 
 func hide_pause_menu() -> void:

@@ -239,7 +239,7 @@ def _skin(obj, owner, layout, armature):
         span = hi - lo
         # Un tube de membre (manche, jambe) plie ; un objet (bouclier, botte,
         # main, brassard) reste rigide, sur l'os où se trouve son centre.
-        bends = span.z > 0.12 and max(span.x, span.y) < 0.15
+        bends = span.z > 0.12 and max(span.x, span.y) < 0.19
         for v in island:
             i = v.index
             if owner == "weapon":

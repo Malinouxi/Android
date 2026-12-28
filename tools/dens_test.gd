@@ -2,7 +2,7 @@ extends SceneTree
 ## Test des antres (règles 2.7) : construit les 7 nouvelles salles près du cœur, fait
 ## venir les 7 nouvelles créatures, les laisse vivre (boire, soigner, torturer, garder,
 ## méditer, veiller les morts...), affiche ce qu'elles font et prend des captures.
-##   godot --path . -s res://tools/dens_test.gd
+##   godot --path . --fixed-fps 60 -s res://tools/dens_test.gd
 ## Les captures vont dans le dossier SCREENSHOT_DIR (sinon user://dens_test).
 ## Les types sont des nombres : citer Rooms ou Creatures ici ferait compiler la carte
 ## avant les autoloads (Sound, Ui).
@@ -136,9 +136,15 @@ func _report(label: String, units: Array) -> void:
 	print("TEST ", label, " : ", ", ".join(parts))
 
 
+## Attend en faisant vivre le jeu ; seules les dernières images sont dessinées (sans carte
+## graphique, c'est bien plus rapide). À lancer avec --fixed-fps 60.
 func _frames(count: int) -> void:
+	RenderingServer.render_loop_enabled = false
 	for i in count:
+		if i == count - 4:
+			RenderingServer.render_loop_enabled = true
 		await process_frame
+	RenderingServer.render_loop_enabled = true
 
 
 func _shot(name: String) -> void:
